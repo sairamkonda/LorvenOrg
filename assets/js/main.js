@@ -296,47 +296,201 @@
   };
   $$('[data-interest]').forEach(a => a.addEventListener('click', () => setInterest(a.dataset.interest)));
   if (form) {
+    const F = form.elements;
     const career = $('.only-career', form), business = $('.only-business', form);
-    const syncInterest = () => {
-      const v = form.elements.interest.value;
-      career.hidden = v !== 'career';
-      business.hidden = v !== 'business';
-    };
-    form.addEventListener('change', e => { if (e.target.name === 'interest') syncInterest(); });
-    syncInterest();
-    const cv = form.elements.cv, cvName = $('.file__name', form);
-    if (cv) cv.addEventListener('change', () => {
-      const f = cv.files[0];
-      cvName.textContent = f ? f.name : 'Choose file';
-      cv.closest('.field').classList.toggle('has', !!f);
-      cv.closest('.field').classList.remove('err');
-    });
-
+    const cv = F.cv, cvName = $('.file__name', form), cvHint = cvName ? cvName.textContent : '';
     const note = $('.form__note', form);
     const btn = $('button[type=submit]', form);
     const tField = $('#formT');
     if (tField) tField.value = Date.now();
-    const setNote = (msg, kind) => { note.innerHTML = msg; note.className = 'form__note' + (kind ? ' ' + kind : ''); };
+
+    /* --- field checks (contact.php runs the same ones on the server) --- */
+    const NAME_RE = /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u;
+    const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+    const letters = v => (v.match(/\p{L}/gu) || []).length;
+    const squash = v => v.replace(/\s+/g, ' ').trim();
+
+    // Mail services whose name only exists at one address (gmail is only gmail.com)
+    const MAIL_ONLY = { gmail: 'gmail.com', googlemail: 'googlemail.com', rediffmail: 'rediffmail.com', icloud: 'icloud.com', protonmail: 'protonmail.com' };
+    const MAIL_KNOWN = ['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in', 'yahoo.in', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com',
+      'hotmail.com', 'hotmail.co.in', 'hotmail.co.uk', 'outlook.com', 'outlook.in', 'live.com', 'live.in', 'msn.com', 'rediffmail.com',
+      'icloud.com', 'me.com', 'mac.com', 'protonmail.com', 'proton.me', 'zoho.com', 'zohomail.in', 'aol.com', 'mail.com', 'email.com', 'gmx.com'];
+    const MAIL_POPULAR = ['gmail.com', 'yahoo.com', 'yahoo.co.in', 'hotmail.com', 'outlook.com', 'rediffmail.com', 'icloud.com', 'live.com', 'ymail.com'];
+    const TLD_TYPOS = { cm: 'com', con: 'com', cmo: 'com', comm: 'com', coom: 'com', cpm: 'com', cim: 'com', xom: 'com', vom: 'com',
+      ocm: 'com', ccom: 'com', clm: 'com', cmm: 'com', comn: 'com', om: 'com', c0m: 'com', inn: 'in', ni: 'in', iin: 'in' };
+    const lev = (a, b) => {
+      const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= a.length; i++) {
+        let prev = row[0]; row[0] = i;
+        for (let j = 1; j <= b.length; j++) {
+          const keep = row[j];
+          row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+          prev = keep;
+        }
+      }
+      return row[b.length];
+    };
+    // The address someone probably meant, and whether we are sure it is a typo
+    const suggestDomain = d => {
+      if (MAIL_KNOWN.includes(d)) return null;
+      const first = d.split('.')[0];
+      if (MAIL_ONLY[first]) return { domain: MAIL_ONLY[first], sure: true };
+      let best = '', dist = 3;
+      MAIL_POPULAR.forEach(p => { const n = lev(d, p); if (n < dist) { best = p; dist = n; } });
+      if (best && dist <= (d.length < 8 ? 1 : 2)) return { domain: best, sure: false };
+      const parts = d.split('.'), tld = parts[parts.length - 1];
+      if (parts.length > 1 && TLD_TYPOS[tld]) { parts[parts.length - 1] = TLD_TYPOS[tld]; return { domain: parts.join('.'), sure: false }; }
+      return null;
+    };
+    // Indian mobile number, returned as "+91 98480 72070", or '' if not valid
+    const mobile = v => {
+      if (!v || /[^\d\s()+-]/.test(v)) return '';
+      let d = v.replace(/\D/g, '');
+      if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+      else if (d.length === 11 && d[0] === '0') d = d.slice(1);
+      return /^[6-9]\d{9}$/.test(d) && !/^(\d)\1{9}$/.test(d) ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : '';
+    };
+
+    // Each check returns null when the value is fine, or { msg, fix, soft }
+    const checks = {
+      name: v => !v ? { msg: 'Please enter your full name.' }
+        : !NAME_RE.test(v) || letters(v) < 2 ? { msg: 'Please use letters only, like “Ravi Kumar”.' } : null,
+      phone: v => !v ? { msg: 'Please enter your mobile number.' }
+        : mobile(v) ? null : { msg: 'Please enter a valid 10-digit mobile number.' },
+      email: v => {
+        v = v.replace(/\s+/g, '').toLowerCase();
+        if (!v) return { msg: 'Please enter your email address.' };
+        const at = v.lastIndexOf('@'), local = v.slice(0, at), domain = v.slice(at + 1);
+        const s = at > 0 && domain ? suggestDomain(domain) : null;
+        const fix = s ? `${local}@${s.domain}` : '';
+        if ((v.match(/@/g) || []).length !== 1 || !EMAIL_RE.test(v) || /\.\.|^\.|\.@/.test(v)) {
+          return fix ? { msg: 'Please check your email address.', fix } : { msg: 'Please enter a valid email, like name@gmail.com.' };
+        }
+        if (s) return s.sure ? { msg: 'Please check your email address.', fix } : { fix, soft: true };
+        return null;
+      },
+      city: v => !v ? { msg: 'Please enter your city.' }
+        : !NAME_RE.test(v) || letters(v) < 2 ? { msg: 'Please enter a valid city name.' } : null,
+      qualification: v => v ? null : { msg: 'Please choose your qualification.' },
+      cv: () => {
+        const f = cv && cv.files[0];
+        if (!f) return null;
+        if (!/\.(pdf|docx?)$/i.test(f.name)) return { msg: 'Please upload a PDF or Word file.' };
+        if (f.size > 5 * 1024 * 1024) return { msg: 'Your CV must be under 5 MB.' };
+        return f.size ? null : { msg: 'This file is empty. Please choose another one.' };
+      },
+      company: v => v.length < 2 || !/[\p{L}\p{N}]/u.test(v) ? { msg: 'Please enter your company or brand name.' } : null,
+      message: v => (v.match(/https?:\/\/|www\./gi) || []).length > 2 ? { msg: 'Please remove the links from your message.' } : null,
+    };
+    const tidy = { name: squash, city: squash, company: squash, email: v => v.replace(/\s+/g, '').toLowerCase(), phone: v => mobile(v) || v.trim() };
+    const check = name => checks[name](name === 'cv' ? '' : F[name].value.trim());
+    const active = () => ['name', 'phone', 'email', 'city',
+      ...(F.interest.value === 'business' ? ['company'] : ['qualification', 'cv']), 'message'];
+
+    // Show (or clear) the message under a field
+    const show = (input, res) => {
+      const fld = input.closest('.field');
+      let box = $('.field__err', fld);
+      if (!res) {
+        fld.classList.remove('err', 'warn');
+        input.removeAttribute('aria-invalid');
+        if (box) box.remove();
+        return;
+      }
+      fld.classList.toggle('err', !res.soft);
+      fld.classList.toggle('warn', !!res.soft);
+      input.setAttribute('aria-invalid', String(!res.soft));
+      const key = JSON.stringify(res);
+      if (box && box.dataset.key === key) return; // unchanged: keep the button under the pointer alive
+      if (!box) { box = document.createElement('span'); box.className = 'field__err'; fld.append(box); }
+      box.dataset.key = key;
+      box.replaceChildren();
+      if (res.msg) box.append(res.msg + (res.fix ? ' ' : ''));
+      if (res.fix) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'field__fix';
+        b.textContent = res.fix;
+        b.addEventListener('mousedown', e => e.preventDefault()); // keep focus in the field, so leaving it doesn't redraw this
+        b.addEventListener('click', e => { e.preventDefault(); input.value = res.fix; show(input, null); input.focus(); });
+        box.append('Did you mean ', b, '?');
+      }
+      if (res.note) box.append(' ' + res.note);
+    };
+    const clearAll = scope => $$('.field', scope).forEach(fld => {
+      const input = $('input, select, textarea', fld);
+      if (input) show(input, null);
+    });
+    const goTo = input => {
+      input.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+      input.focus({ preventScroll: true });
+    };
+
+    const syncInterest = () => {
+      const v = F.interest.value;
+      career.hidden = v !== 'career';
+      business.hidden = v !== 'business';
+      clearAll(v === 'career' ? business : career);
+    };
+    syncInterest();
+
+    const resetCv = () => {
+      if (!cvName) return;
+      const f = cv.files[0];
+      cvName.textContent = f ? f.name : cvHint;
+      cv.closest('.field').classList.toggle('has', !!f);
+    };
+
+    // Check a field when the person leaves it, and again as they fix it
+    form.addEventListener('focusout', e => {
+      const input = e.target, name = input.name;
+      if (!checks[name] || name === 'cv') return;
+      if (e.relatedTarget && e.relatedTarget.classList.contains('field__fix')) return;
+      if (tidy[name]) input.value = tidy[name](input.value);
+      const fld = input.closest('.field');
+      if (!input.value && !fld.classList.contains('err')) return; // don't nag about a field they only tabbed through
+      show(input, check(name));
+    });
+    form.addEventListener('input', e => {
+      const input = e.target, name = input.name;
+      const fld = input.closest('.field');
+      if (!fld || !checks[name] || name === 'cv') return;
+      if (fld.classList.contains('err') || fld.classList.contains('warn')) show(input, check(name));
+    });
+    form.addEventListener('change', e => {
+      const name = e.target.name;
+      if (name === 'interest') syncInterest();
+      if (name === 'cv') resetCv();
+      if (name === 'qualification' || name === 'cv') show(e.target, check(name));
+    });
+
+    const setNote = (msg, kind, html) => {
+      note[html ? 'innerHTML' : 'textContent'] = msg;
+      note.className = 'form__note' + (kind ? ' ' + kind : '');
+    };
     const fallback = 'Could not send right now. Please <a href="mailto:info@lorvenorg.in">email us</a> or message us on WhatsApp.';
+    let confirmedEmail = ''; // an address the person kept after we suggested a change
 
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      const f = form.elements;
-      const checks = [
-        [f.name, v => v.trim().length >= 2],
-        [f.phone, v => v.replace(/\D/g, '').length >= 10],
-        [f.email, v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim())],
-      ];
-      const file = form.elements.interest.value === 'career' && cv && cv.files[0];
-      if (file) checks.push([cv, () => file.size <= 5 * 1024 * 1024 && /\.(pdf|docx?)$/i.test(file.name)]);
-      let ok = true;
-      checks.forEach(([input, test]) => {
-        const good = test(input.value);
-        input.closest('.field').classList.toggle('err', !good);
-        input.setAttribute('aria-invalid', String(!good));
-        if (!good && ok) { input.focus(); ok = false; }
+      let first = null, onlySoft = true;
+      active().forEach(name => {
+        const input = F[name];
+        if (tidy[name]) input.value = tidy[name](input.value);
+        let res = check(name);
+        if (res && res.soft) {
+          if (input.value === confirmedEmail) res = null;
+          else { confirmedEmail = input.value; res.note = 'If yours is correct, press Send again.'; }
+        }
+        show(input, res);
+        if (res && !first) first = input;
+        if (res && !res.soft) onlySoft = false;
       });
-      if (!ok) { setNote(file && !checks.at(-1)[1]() ? 'Your CV must be a PDF or Word file under 5 MB.' : 'Please check the highlighted fields.', 'bad'); return; }
+      if (first) {
+        setNote(onlySoft ? 'Please check your email address.' : 'Please fix the fields marked in red.', 'bad');
+        goTo(first);
+        return;
+      }
 
       btn.disabled = true;
       const label = btn.innerHTML;
@@ -347,23 +501,28 @@
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
           form.reset();
+          confirmedEmail = '';
           if (tField) tField.value = Date.now();
-          if (cvName) { cvName.textContent = 'Choose file'; cv.closest('.field').classList.remove('has'); }
           syncInterest();
+          clearAll(form);
+          resetCv();
           setNote('Thank you! Your application has been sent. We will contact you soon.', 'ok');
+        } else if (data.field && F[data.field] && data.field !== 'interest') {
+          const input = F[data.field];
+          show(input, { msg: data.error || 'Please check this field.', fix: data.fix || '' });
+          setNote('Please fix the field marked in red.', 'bad');
+          goTo(input);
+        } else if (data.error) {
+          setNote(data.error, 'bad');
         } else {
-          setNote(data.error || fallback, 'bad');
+          setNote(fallback, 'bad', true);
         }
       } catch (_) {
-        setNote(fallback, 'bad');
+        setNote(fallback, 'bad', true);
       } finally {
         btn.disabled = false;
         btn.innerHTML = label;
       }
-    });
-    form.addEventListener('input', e => {
-      const fld = e.target.closest('.field');
-      if (fld && fld.classList.contains('err')) fld.classList.remove('err');
     });
   }
 })();

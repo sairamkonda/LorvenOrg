@@ -388,7 +388,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .seg input:checked + span { background: linear-gradient(180deg, #ffbd68, #f7922a 55%, #e4621c); color: #1c0c03; }
 .seg input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
 .file { position: relative; }
-.file input { position: absolute; inset: auto 0 0; height: 50px; opacity: 0; cursor: pointer; z-index: 2; }
+.file__box { position: relative; display: block; }
+.file input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; z-index: 2; }
 .file__btn { display: flex; align-items: center; height: 50px; padding: 0 16px; border-radius: 14px; border: 1px dashed var(--line-2); background: rgba(0, 0, 0, .25); color: var(--muted); font-size: 14.5px; overflow: hidden; }
 .file__btn::before { content: ""; flex: none; width: 18px; height: 18px; margin-right: 10px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffc06a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 16V4M7 9l5-5 5 5M4 20h16'/%3E%3C/svg%3E") center / contain no-repeat; }
 .file__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -396,7 +397,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .file.has .file__btn { color: var(--text); border-style: solid; }
 .only-career, .only-business { display: grid; gap: 14px; }
 .only-career[hidden], .only-business[hidden] { display: none; }
-.form__row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.form__row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .field { display: grid; gap: 7px; }
 .field > span { font-size: 13px; font-weight: 600; color: var(--text-2); }
 .field small { color: var(--muted); font-weight: 400; }
@@ -405,7 +406,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .field select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--brand) 50%), linear-gradient(-45deg, transparent 50%, var(--brand) 50%); background-position: calc(100% - 22px) 52%, calc(100% - 16px) 52%; background-size: 6px 6px; background-repeat: no-repeat; }
 .field select option { background: var(--bg-3); }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(240, 138, 36, .15); background: rgba(0, 0, 0, .35); }
-.field.err input, .field.err select { border-color: #ff7a8a; }
+.field input::placeholder, .field textarea::placeholder { color: var(--muted); opacity: .55; }
+.field.err input, .field.err select, .field.err textarea, .field.err .file__btn { border-color: #ff7a8a; }
+.field.warn input { border-color: var(--brand-2); }
+.field > .field__err { font-size: 12.5px; font-weight: 500; line-height: 1.45; color: #ff8fa0; }
+.field.warn > .field__err { color: var(--brand-2); }
+.field__fix:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+.field__fix { padding: 0; border: 0; background: none; color: var(--brand-2); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .form .btn { margin-top: 8px; }
 .form__note { min-height: 1.4em; font-size: 14px; color: var(--muted); text-align: center; }

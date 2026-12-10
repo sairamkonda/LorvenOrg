@@ -58,6 +58,82 @@ function csv_safe(string $v): string
     return preg_match('/^[=+\-@\t]/', $v) ? "'" . $v : $v;
 }
 
+/** Reject one field; the page shows the message under that field. */
+function fail(string $field, string $error, string $fix = ''): void
+{
+    http_response_code(422);
+    $out = ['ok' => false, 'field' => $field, 'error' => $error];
+    if ($fix !== '') $out['fix'] = $fix;
+    echo json_encode($out);
+    exit;
+}
+
+// The same checks as in assets/js/main.js: keep the two in step.
+const NAME_RE = '/^[\p{L}\p{M}][\p{L}\p{M} .\'’-]*$/u';
+const QUALIFICATIONS = ['Graduate', 'Post-graduate', 'Final-year student', 'Working professional', 'Other'];
+// Mail services whose name only exists at one address (gmail is only gmail.com)
+const MAIL_ONLY = ['gmail' => 'gmail.com', 'googlemail' => 'googlemail.com', 'rediffmail' => 'rediffmail.com', 'icloud' => 'icloud.com', 'protonmail' => 'protonmail.com'];
+const MAIL_KNOWN = ['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in', 'yahoo.in', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com',
+    'hotmail.com', 'hotmail.co.in', 'hotmail.co.uk', 'outlook.com', 'outlook.in', 'live.com', 'live.in', 'msn.com', 'rediffmail.com',
+    'icloud.com', 'me.com', 'mac.com', 'protonmail.com', 'proton.me', 'zoho.com', 'zohomail.in', 'aol.com', 'mail.com', 'email.com', 'gmx.com'];
+const MAIL_POPULAR = ['gmail.com', 'yahoo.com', 'yahoo.co.in', 'hotmail.com', 'outlook.com', 'rediffmail.com', 'icloud.com', 'live.com', 'ymail.com'];
+const TLD_TYPOS = ['cm' => 'com', 'con' => 'com', 'cmo' => 'com', 'comm' => 'com', 'coom' => 'com', 'cpm' => 'com', 'cim' => 'com', 'xom' => 'com', 'vom' => 'com',
+    'ocm' => 'com', 'ccom' => 'com', 'clm' => 'com', 'cmm' => 'com', 'comn' => 'com', 'om' => 'com', 'c0m' => 'com', 'inn' => 'in', 'ni' => 'in', 'iin' => 'in'];
+
+function letters(string $v): int
+{
+    return (int)preg_match_all('/\p{L}/u', $v);
+}
+
+/** Indian mobile number as "+91 98480 72070", or '' if it is not one. */
+function indian_mobile(string $v): string
+{
+    if ($v === '' || preg_match('/[^\d\s()+\-]/', $v)) return '';
+    $d = preg_replace('/\D/', '', $v) ?? '';
+    if (strlen($d) === 12 && str_starts_with($d, '91')) $d = substr($d, 2);
+    elseif (strlen($d) === 11 && $d[0] === '0') $d = substr($d, 1);
+    if (!preg_match('/^[6-9]\d{9}$/', $d) || preg_match('/^(\d)\1{9}$/', $d)) return '';
+    return '+91 ' . substr($d, 0, 5) . ' ' . substr($d, 5);
+}
+
+/** [the domain someone probably meant, whether we are sure it is a typo] */
+function domain_suggestion(string $d): array
+{
+    if (in_array($d, MAIL_KNOWN, true)) return ['', false];
+    $first = explode('.', $d)[0];
+    if (isset(MAIL_ONLY[$first])) return [MAIL_ONLY[$first], true];
+    $best = '';
+    $dist = 3;
+    foreach (MAIL_POPULAR as $p) {
+        $n = levenshtein($d, $p);
+        if ($n < $dist) { $best = $p; $dist = $n; }
+    }
+    if ($best !== '' && $dist <= (strlen($d) < 8 ? 1 : 2)) return [$best, false];
+    $parts = explode('.', $d);
+    $tld = end($parts);
+    if (count($parts) > 1 && isset(TLD_TYPOS[$tld])) {
+        $parts[count($parts) - 1] = TLD_TYPOS[$tld];
+        return [implode('.', $parts), false];
+    }
+    return ['', false];
+}
+
+/** true: the domain receives email. false: it cannot. null: could not check. */
+function domain_takes_mail(string $domain): ?bool
+{
+    if (!function_exists('dns_get_record')) return null;
+    $mx = @dns_get_record($domain . '.', DNS_MX);
+    if (is_array($mx) && $mx) {
+        foreach ($mx as $r) {
+            if (trim((string)($r['target'] ?? ''), '.') !== '') return true;
+        }
+        return false; // only a "null MX": the domain says it takes no email (gmail.cm does this)
+    }
+    // No mail server found. Only trust that if DNS lookups work on this server at all.
+    $probe = @dns_get_record('gmail.com.', DNS_MX);
+    return (is_array($probe) && $probe) ? false : null;
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     respond(false, 'Method not allowed.', 405);
 }
@@ -68,7 +144,8 @@ if (empty($_POST) && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
 }
 
 // ------------------------------------------------------------------
-// Spam protection: honeypot, minimum fill time, per-IP rate limit
+// Spam protection: honeypot and minimum fill time
+// (the per-IP rate limit comes after validation, so typos don't count)
 // ------------------------------------------------------------------
 if (field('website', 200) !== '') {
     respond(true); // a bot filled the hidden field: pretend it worked
@@ -78,6 +155,82 @@ if ($startedMs > 0 && (microtime(true) * 1000 - $startedMs) < 2500) {
     respond(false, 'That was very quick. Please try again.', 429);
 }
 
+// ------------------------------------------------------------------
+// Read and validate the fields
+// ------------------------------------------------------------------
+$interest      = field('interest', 20) === 'business' ? 'business' : 'career';
+$name          = preg_replace('/\s+/u', ' ', field('name', 80)) ?? '';
+$phoneRaw      = field('phone', 20);
+$email         = strtolower(preg_replace('/\s+/u', '', field('email', 120)) ?? '');
+$city          = preg_replace('/\s+/u', ' ', field('city', 60)) ?? '';
+$qualification = field('qualification', 40);
+$company       = preg_replace('/\s+/u', ' ', field('company', 100)) ?? '';
+$message       = text_field('message', 1500);
+
+if ($name === '') fail('name', 'Please enter your full name.');
+if (!preg_match(NAME_RE, $name) || letters($name) < 2) fail('name', 'Please use letters only, like “Ravi Kumar”.');
+
+if ($phoneRaw === '') fail('phone', 'Please enter your mobile number.');
+$phone = indian_mobile($phoneRaw);
+if ($phone === '') fail('phone', 'Please enter a valid 10-digit mobile number.');
+
+if ($email === '') fail('email', 'Please enter your email address.');
+$at = strrpos($email, '@');
+$local = $at === false ? '' : substr($email, 0, $at);
+$domain = $at === false ? '' : substr($email, $at + 1);
+[$fixDomain, $sure] = ($local !== '' && $domain !== '') ? domain_suggestion($domain) : ['', false];
+$fix = $fixDomain !== '' ? $local . '@' . $fixDomain : '';
+if (substr_count($email, '@') !== 1 || !filter_var($email, FILTER_VALIDATE_EMAIL)
+    || !preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/', $domain)) {
+    fail('email', $fix !== '' ? 'Please check your email address.' : 'Please enter a valid email, like name@gmail.com.', $fix);
+}
+if ($sure) fail('email', 'Please check your email address.', $fix);
+if (!in_array($domain, MAIL_KNOWN, true) && domain_takes_mail($domain) === false) {
+    fail('email', 'Email cannot be delivered to “' . $domain . '”. Please check the spelling.', $fix);
+}
+
+if ($city === '') fail('city', 'Please enter your city.');
+if (!preg_match(NAME_RE, $city) || letters($city) < 2) fail('city', 'Please enter a valid city name.');
+
+if ($interest === 'career') {
+    if (!in_array($qualification, QUALIFICATIONS, true)) fail('qualification', 'Please choose your qualification.');
+    $company = '';
+} else {
+    if (mb_strlen($company) < 2 || !preg_match('/[\p{L}\p{N}]/u', $company)) fail('company', 'Please enter your company or brand name.');
+    $qualification = '';
+}
+
+if (preg_match_all('~https?://|www\.~i', $message) > 2) fail('message', 'Please remove the links from your message.');
+
+// ------------------------------------------------------------------
+// Optional CV upload (careers only): check it now, keep it later
+// ------------------------------------------------------------------
+$file = $_FILES['cv'] ?? null;
+$hasCv = $interest === 'career' && $file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+$ext = '';
+if ($hasCv) {
+    if ($file['error'] === UPLOAD_ERR_INI_SIZE || $file['error'] === UPLOAD_ERR_FORM_SIZE || $file['size'] > MAX_CV_BYTES) {
+        fail('cv', 'Your CV must be under 5 MB.');
+    }
+    if ($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
+        fail('cv', 'The CV could not be uploaded. Please try again, or email it to ' . TO_EMAIL . '.');
+    }
+    if ((int)$file['size'] === 0) fail('cv', 'This file is empty. Please choose another one.');
+    $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
+    $allowed = [
+        'pdf'  => ['application/pdf'],
+        'doc'  => ['application/msword', 'application/vnd.ms-office', 'application/x-ole-storage', 'application/CDFV2', 'application/octet-stream'],
+        'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip', 'application/octet-stream'],
+    ];
+    $detected = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']) ?: '';
+    if (!isset($allowed[$ext]) || !in_array($detected, $allowed[$ext], true)) {
+        fail('cv', 'Please upload a PDF or Word file.');
+    }
+}
+
+// ------------------------------------------------------------------
+// Per-IP rate limit (only valid submissions count)
+// ------------------------------------------------------------------
 ensure_dir(STORE_DIR);
 $ipKey = hash('sha256', ($_SERVER['REMOTE_ADDR'] ?? 'unknown') . '|lorven');
 $rateFile = STORE_DIR . '/ratelimit.json';
@@ -102,46 +255,10 @@ if ($fh && flock($fh, LOCK_EX)) {
     fclose($fh);
 }
 
-// ------------------------------------------------------------------
-// Read and validate the fields
-// ------------------------------------------------------------------
-$interest      = field('interest', 20) === 'business' ? 'business' : 'career';
-$name          = field('name', 80);
-$phone         = field('phone', 20);
-$email         = field('email', 120);
-$city          = field('city', 60);
-$qualification = field('qualification', 40);
-$company       = field('company', 100);
-$message       = text_field('message', 1500);
-
-if (mb_strlen($name) < 2) respond(false, 'Please enter your full name.', 422);
-if (strlen(preg_replace('/\D/', '', $phone)) < 10) respond(false, 'Please enter a valid phone number.', 422);
-if (!filter_var($email, FILTER_VALIDATE_EMAIL)) respond(false, 'Please enter a valid email address.', 422);
-
-// ------------------------------------------------------------------
-// Optional CV upload (careers only)
-// ------------------------------------------------------------------
 $cvPath = null;
 $cvName = null;
 $cvMime = null;
-$file = $_FILES['cv'] ?? null;
-if ($interest === 'career' && $file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-    if ($file['error'] === UPLOAD_ERR_INI_SIZE || $file['error'] === UPLOAD_ERR_FORM_SIZE || $file['size'] > MAX_CV_BYTES) {
-        respond(false, 'Your CV must be under 5 MB.', 422);
-    }
-    if ($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
-        respond(false, 'The CV could not be uploaded. Please try again, or email it to ' . TO_EMAIL . '.', 400);
-    }
-    $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
-    $allowed = [
-        'pdf'  => ['application/pdf'],
-        'doc'  => ['application/msword', 'application/vnd.ms-office', 'application/x-ole-storage', 'application/CDFV2', 'application/octet-stream'],
-        'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip', 'application/octet-stream'],
-    ];
-    $detected = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']) ?: '';
-    if (!isset($allowed[$ext]) || !in_array($detected, $allowed[$ext], true)) {
-        respond(false, 'Please upload your CV as a PDF or Word file.', 422);
-    }
+if ($hasCv) {
     $cvDir = STORE_DIR . '/cv';
     if (ensure_dir($cvDir)) {
         $safeBase = preg_replace('/[^A-Za-z0-9]+/', '-', $name) ?: 'cv';
@@ -165,7 +282,8 @@ $isNew = !file_exists($csv);
 if ($out = @fopen($csv, 'a')) {
     if (flock($out, LOCK_EX)) {
         if ($isNew) fputcsv($out, ['Received', 'Type', 'Name', 'Phone', 'Email', 'City', 'Qualification', 'Company', 'Message', 'CV file'], ',', '"', '\\');
-        $row = [$when, $interest, $name, $phone, $email, $city, $qualification, $company, $message, $cvPath ? basename($cvPath) : ''];
+        // phone without "+91 ", so spreadsheet apps don't read it as a formula
+        $row = [$when, $interest, $name, substr($phone, 4), $email, $city, $qualification, $company, $message, $cvPath ? basename($cvPath) : ''];
         $saved = fputcsv($out, array_map('csv_safe', $row), ',', '"', '\\') !== false;
         flock($out, LOCK_UN);
     }
