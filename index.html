@@ -14,8 +14,11 @@
   <meta property="og:title" content="Lorven Organisation | Transparent Marketing. Tomorrow's Entrepreneurs.">
   <meta property="og:description" content="Empowering businesses through transparent marketing. Developing tomorrow's entrepreneurs.">
   <meta property="og:url" content="https://lorvenorg.in/">
-  <meta property="og:image" content="https://lorvenorg.in/assets/img/icon-512.png">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="https://lorvenorg.in/assets/img/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Umakanth Bemulgi at the Lorven Organisation office">
+  <meta name="twitter:card" content="summary_large_image">
 
   <link rel="icon" href="assets/img/favicon-48.png" type="image/png" sizes="48x48">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
@@ -33,7 +36,7 @@
     "logo": "https://lorvenorg.in/assets/img/icon-512.png",
     "email": "info@lorvenorg.in",
     "telephone": "+91-98480-72070",
-    "founder": { "@type": "Person", "name": "Umakanth Bemulgi" },
+    "founder": { "@type": "Person", "name": "Umakanth Bemulgi", "image": "https://lorvenorg.in/assets/img/founder.jpg" },
     "address": {
       "@type": "PostalAddress",
       "streetAddress": "3-3-250, Keerthika Enclave, 4th Floor, Hanamkonda Chowrasta, Near Amrutha Theater",
@@ -154,7 +157,12 @@
         </div>
 
         <aside class="founder reveal" style="--d:.15s">
-          <div class="founder__photo todo" data-initials="UB"><span>Founder photo</span></div>
+          <div class="founder__photo">
+            <picture>
+              <source type="image/webp" srcset="assets/img/founder-sm.webp 480w, assets/img/founder.webp 855w" sizes="(max-width: 620px) 92vw, (max-width: 960px) 38vw, 440px">
+              <img src="assets/img/founder.jpg" srcset="assets/img/founder-sm.jpg 480w, assets/img/founder.jpg 855w" sizes="(max-width: 620px) 92vw, (max-width: 960px) 38vw, 440px" width="855" height="941" loading="lazy" decoding="async" alt="Umakanth Bemulgi, founder of Lorven Organisation, at the Lorven office">
+            </picture>
+          </div>
           <div class="founder__body">
             <span class="founder__role">Founder</span>
             <h3>Umakanth Bemulgi</h3>
