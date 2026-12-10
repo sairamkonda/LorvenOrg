@@ -1,0 +1,5 @@
+# Form submissions and uploaded CVs live only on the server
+storage/*
+!storage/.htaccess
+.DS_Store
+Thumbs.db

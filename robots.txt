@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /storage/
+Disallow: /contact.php
+
+Sitemap: https://lorvenorg.in/sitemap.xml
